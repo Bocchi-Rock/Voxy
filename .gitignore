@@ -1,0 +1,17 @@
+# build output
+dist/
+*.zip
+
+# exported chats are private: never commit them
+voxy-*.json
+instagram-dm-*.json
+voxy-*.html
+instagram-dm-*.html
+
+# editor, OS and Python files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.log
