@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Voxy",
-  "version": "20.0",
+  "version": "21.0",
   "description": "Voxy saves Instagram DM chats as HTML or JSON. Unofficial; not affiliated with Instagram.",
   "icons": {
     "16": "icons/icon16.png",

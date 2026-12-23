@@ -36,6 +36,13 @@ flowchart LR
 | HTML | Reading and sharing; viewer and chat in one file |
 | JSON | Keeping the data, or processing it with code |
 
+## Update an earlier export
+Open the same chat, click **Update a saved file…** and pick the JSON or HTML export. Voxy loads only back to the recent messages already in the file, then adds the new ones.
+
+- The browser downloads a new copy with the same name (it may add `(1)`); it can't overwrite your original.
+- Old messages are kept as they are, including ones since unsent. New reactions or edits to them are not picked up.
+- The range setting is ignored; Include settings apply to the new messages.
+
 ## Settings
 | Setting | What it does |
 |---|---|

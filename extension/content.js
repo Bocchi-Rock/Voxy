@@ -155,6 +155,10 @@
     const action = (text, format, cls) => { const b = el("button", cls, text); b.onclick = () => runExport(format); body.appendChild(b); };
     action("Save as HTML page", "html", "igx-main");
     action("Save as JSON", "json", "");
+    const picker = el("input"); picker.type = "file"; picker.accept = ".json,.html"; picker.style.display = "none";
+    picker.onchange = () => { const f = picker.files[0]; picker.value = ""; if (f) runExport(null, f); };
+    const update = el("button", "", "Update a saved file…"); update.onclick = () => picker.click();
+    body.append(update, picker);
     statusEl = el("div", "igx-status"); body.appendChild(statusEl);
     // two tabs: move the settings controls into their own pane
     const tabs = el("div", "igx-tabs"), panes = [el("div"), el("div")];
@@ -610,12 +614,54 @@
     return `${tpl.slice(0, end)}<script>load(${json})<\/script>\n${tpl.slice(end)}`;
   }
 
+  /* ---------- update an earlier export ---------- */
+  async function readOld(file) {
+    const text = await file.text();
+    const html = /^\s*</.test(text);
+    let data;
+    try {
+      // an HTML export keeps its data in the last <script>load(...)</script>
+      const start = text.lastIndexOf("<script>load(");
+      data = JSON.parse(html ? text.slice(start + 13, text.indexOf(")</" + "script>", start)) : text);
+    } catch (e) { throw new Error("That file isn't a Voxy export"); }
+    if (!data || !Array.isArray(data.messages) || !data.messages.length) throw new Error("That file has no messages");
+    return { data, format: html ? "html" : "json", name: file.name };
+  }
+  // keep everything in the old file and add only what it doesn't have
+  function merge(old, fresh, include) {
+    const key = (m) => `${!!m.is_me}|${m.timestamp_ms}|${m.text}`;
+    const ids = new Set(old.messages.map((m) => m.id).filter(Boolean)), keys = new Set(old.messages.map(key));
+    const known = (m) => (m.id && ids.has(m.id)) || keys.has(key(m)) ||
+      (!m.id && old.messages.some((o) => !!o.is_me === !!m.is_me && o.text === m.text && Math.abs(o.timestamp_ms - m.timestamp_ms) < 60000));
+    if (!fresh.messages.some(known)) throw new Error("Nothing matches the old file. Is this the same chat?");
+    const wanted = (m) => !(m.type === "system" ? !include.system : (m.media && !include.media) || (m.share && !include.share) || (m.link && !include.link));
+    // use the names already in the file
+    const names = {};
+    old.messages.forEach((m) => (names[m.is_me ? "me" : "them"] ||= new Set()).add(m.sender));
+    const added = fresh.messages.filter((m) => !known(m) && wanted(m)).map((m) => {
+      const n = names[m.is_me ? "me" : "them"];
+      return n && n.size === 1 ? { ...m, sender: [...n][0] } : m;
+    });
+    const messages = [...old.messages, ...added].sort((a, b) => a.timestamp_ms - b.timestamp_ms);
+    const info = old.participant_info || fresh.participant_info;
+    return { data: { ...old, exported: fresh.exported, participant_info: info, message_count: messages.length, messages }, added: added.length };
+  }
+
   let busy = false;
-  async function runExport(format) {
+  async function runExport(format, file) {
     if (busy) return;
     busy = true;
     try {
-      const opts = getOptions();
+      let opts = getOptions(), old = null;
+      const include = opts.include;
+      if (file) {
+        old = await readOld(file);
+        format = old.format;
+        // go back to the 20th newest saved message, so there is an overlap to match on
+        const times = old.data.messages.map((m) => m.timestamp_ms).filter(Boolean).sort((a, b) => b - a);
+        if (!times.length) throw new Error("That file has no message times, so it can't be updated");
+        opts = { count: 0, from: times[Math.min(19, times.length - 1)] - 60000, to: Infinity, include: { media: true, share: true, link: true, system: true } };
+      }
       setStatus("Starting...");
       people.me = {}; people.them = {};
       const { items, title, total } = await readChat(opts);
@@ -623,15 +669,19 @@
       const themName = themInput.value.trim() || title || people.them.full_name || "Chat";
       if (!people.me.avatar_url) { const u = navUsername(); const im = u && document.querySelector(`nav a[href="/${u}/"] img`); if (im) setPerson("me", { avatar_url: im.src, username: u }); }
       store.set("igx-me", meInput.value.trim()); store.set("igx-embed", embedBox.checked ? "1" : "0");
-      const { data, embedNote } = await buildJson(items, meName, themName, embedBox.checked, opts);
+      let { data, embedNote } = await buildJson(items, meName, themName, embedBox.checked, opts);
       if (!data.messages.length) throw new Error("No messages match your settings");
+      let added = 0;
+      if (old) ({ data, added } = merge(old.data, data, include));
+      if (old && !added) { setStatus("Already up to date. No new file saved."); return; }
       const noUrl = data.messages.filter((m) => m.share && !m.share.url).length;
       const d = new Date();
       const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}`;
       const base = `voxy-${themName.replace(/[^\w-]+/g, "_")}.${stamp}`;
-      if (format === "html") download(`${base}.html`, toHtml(data), "text/html");
+      if (old) download(old.name, format === "html" ? toHtml(data) : JSON.stringify(data, null, 2), format === "html" ? "text/html" : "application/json");
+      else if (format === "html") download(`${base}.html`, toHtml(data), "text/html");
       else download(`${base}.json`, JSON.stringify(data, null, 2));
-      setStatus(`Done: ${data.message_count} messages saved.${data.messages[0].timestamp ? `\nOldest: ${data.messages[0].timestamp}` : ""}` + (noUrl ? `\n${noUrl} reels/posts have no direct link (creator link saved instead).` : "") + embedNote);
+      setStatus(old ? `Updated: ${added} new messages added, ${data.message_count} in total.` + embedNote : `Done: ${data.message_count} messages saved.${data.messages[0].timestamp ? `\nOldest: ${data.messages[0].timestamp}` : ""}` + (noUrl ? `\n${noUrl} reels/posts have no direct link (creator link saved instead).` : "") + embedNote);
     } catch (e) {
       console.error("[Voxy]", e);
       setStatus("Error: " + e.message);
